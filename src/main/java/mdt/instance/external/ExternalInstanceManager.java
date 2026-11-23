@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.digitaltwin.aas4j.v3.model.Environment;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -115,12 +116,15 @@ public class ExternalInstanceManager extends AbstractJpaInstanceManager<External
 	 * {@link #unregister(String)}와 같이 {@code updateInstanceDescriptor}로 명시적으로 저장한다. Spring
 	 * 프록시의 {@code @Transactional}에 기대면 프록시를 거치지 않는 호출에서 저장되지 않기 때문이다.
 	 *
-	 * @param id				인스턴스 id.
-	 * @param serviceEndpoint	인스턴스의 서비스 endpoint.
+	 * @param id						인스턴스 id.
+	 * @param serviceEndpoint			인스턴스의 서비스 endpoint.
+	 * @param operationControlEndpoint	인스턴스의 AAS 연산 취소 엔드포인트 주소. 인스턴스가 열지 않았거나 알리지
+	 * 									않으면 {@code null}.
 	 * @return	등록된 인스턴스.
 	 * @throws ResourceNotFoundException	해당 인스턴스가 없는 경우.
 	 */
-	public ExternalInstance register(String id, String serviceEndpoint) throws ResourceNotFoundException {
+	public ExternalInstance register(String id, String serviceEndpoint, @Nullable String operationControlEndpoint)
+		throws ResourceNotFoundException {
 		updateInstanceDescriptor(id, desc -> {
 			try {
 				// update the last modified time
@@ -139,10 +143,12 @@ public class ExternalInstanceManager extends AbstractJpaInstanceManager<External
 			}
 			desc.setStatus(MDTInstanceStatus.RUNNING);
 			desc.setBaseEndpoint(serviceEndpoint);
+			desc.setOperationControlEndpoint(operationControlEndpoint);
 		});
 		postStatusChanged(id, MDTInstanceStatus.RUNNING, serviceEndpoint);
 		if ( getLogger().isInfoEnabled() ) {
-			getLogger().info("Registered MDTInstance: id={}, endpoint={}", id, serviceEndpoint);
+			getLogger().info("Registered MDTInstance: id={}, endpoint={}, operationControl={}",
+							id, serviceEndpoint, operationControlEndpoint);
 		}
 		
 		return toInstance(getInstanceDescriptor(id));
@@ -226,6 +232,7 @@ public class ExternalInstanceManager extends AbstractJpaInstanceManager<External
 					if ( idleDuration.compareTo(timeout) >= 0 ) {
 						desc.setStatus(MDTInstanceStatus.STOPPED);
 						desc.setBaseEndpoint(null);
+						desc.setOperationControlEndpoint(null);
 						postStatusChanged(desc.getInstanceId(), MDTInstanceStatus.STOPPED, null);
 						if ( getLogger().isInfoEnabled() ) {
 							getLogger().info("MDTInstance is stopped due to inactivity: id={}", desc.getInstanceId());

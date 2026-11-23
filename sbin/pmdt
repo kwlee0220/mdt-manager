@@ -1,0 +1,439 @@
+#!/usr/bin/env bash
+#
+# pmdt — MDT 플랫폼 서버를 시작·종료하고 상태를 확인한다.
+#
+#   pmdt start|stop|status <대상>...
+#   <대상>: mdt-manager | mdt-operation | mdt-workflow | mdt-gui | mdt-mcp | all
+#           mdt-gui 는 mdt-gui-backend 와 mdt-gui-front 둘 다를 뜻한다. 하나만 다루려면 그 이름을 준다.
+#
+# 대상은 여러 개를 줄 수 있다 (예: pmdt start mdt-manager mdt-workflow). status 는 대상을 생략하면 all 이다.
+# 서버는 사용자 프로세스로 백그라운드에서 실행한다 (sudo/systemd 불필요). 서버마다 PID 파일과 콘솔 로그를
+# $PMDT_RUN_DIR (기본 $MDT_HOME/run) 에 둔다. 대상은 준 순서와 관계없이 시작할 때 manager → operation →
+# workflow → gui → mcp 순서로, 종료할 때는 그 역순으로 적용한다. 'all' 은 모든 서버를 뜻한다.
+#
+# 환경 변수 (모두 선택)
+#   MDT_HOME             MDT 설치 디렉터리 (기본 $HOME/mdt)
+#   PMDT_RUN_DIR         PID 파일과 콘솔 로그를 둘 디렉터리 (기본 $MDT_HOME/run)
+#   PMDT_START_TIMEOUT   시작 후 포트가 열리기를 기다리는 시간(초, 기본 90)
+#   PMDT_STOP_TIMEOUT    종료 요청 후 강제 종료(KILL)까지 기다리는 시간(초, 기본 30)
+#   MDT_MCP_HOME         mdt-mcp 프로젝트 디렉터리 (기본 $MDT_HOME/mdt-mcp). 'uv run' 으로 실행한다.
+#   FASTMCP_PORT         mdt-mcp 의 포트 (기본 12988). FASTMCP_HOST, MDT_MCP_READ_ONLY 등 mdt-mcp 의
+#                        다른 환경 변수도 그대로 전달된다.
+
+set -u
+
+MDT_HOME=${MDT_HOME:-$HOME/mdt}
+# 서버들은 .mdtrc 의 환경 변수(MDT_HOST, MDT_URL, POSTGRES_URL, MDT_GLOBAL_CONFIG_FILE 등)를 쓴다.
+# 이미 읽어 둔 셸이면 그 값을 그대로 쓴다.
+if [ -z "${MDT_URL:-}" ] && [ -f "$MDT_HOME/.mdtrc" ]; then
+	# shellcheck disable=SC1091
+	source "$MDT_HOME/.mdtrc"
+fi
+
+RUN_DIR=${PMDT_RUN_DIR:-$MDT_HOME/run}
+MDT_MCP_HOME=${MDT_MCP_HOME:-$MDT_HOME/mdt-mcp}
+START_TIMEOUT=${PMDT_START_TIMEOUT:-90}
+STOP_TIMEOUT=${PMDT_STOP_TIMEOUT:-30}
+
+SERVERS=(mdt-manager mdt-operation mdt-workflow mdt-gui mdt-mcp)	# 시작 순서. 종료는 역순이다.
+
+# ---------------------------------------------------------------------------
+# 서버 정의
+# ---------------------------------------------------------------------------
+
+# 서버를 이루는 구성 요소(프로세스). mdt-gui 는 백엔드와 프론트 두 프로세스다.
+components_of() {
+	case $1 in
+		mdt-gui) echo "mdt-gui-backend mdt-gui-front" ;;
+		*)       echo "$1" ;;
+	esac
+}
+
+# 구성 요소의 작업 디렉터리
+workdir_of() {
+	case $1 in
+		mdt-manager)     echo "$MDT_HOME/mdt-manager" ;;
+		mdt-operation)   echo "$MDT_HOME/mdt-operation-http" ;;
+		mdt-workflow)    echo "$MDT_HOME/mdt-workflow" ;;
+		mdt-gui-backend) echo "$MDT_HOME/mdt-gui/dtbackend-main" ;;
+		mdt-gui-front)   echo "$MDT_HOME/mdt-gui/dtfront-main" ;;
+		mdt-mcp)         echo "$MDT_MCP_HOME" ;;
+	esac
+}
+
+# 구성 요소를 실행하는 명령 (작업 디렉터리에서 실행된다)
+command_of() {
+	case $1 in
+		mdt-manager)     echo "java -Dfile.encoding=UTF-8 -jar mdt-manager-all.jar" ;;
+		mdt-operation)   echo "java -jar mdt-operation-http.jar" ;;
+		mdt-workflow)    echo "java -Dfile.encoding=UTF-8 -jar mdt-workflow-all.jar" ;;
+		mdt-gui-backend) echo "yarn start" ;;
+		mdt-gui-front)   echo "yarn start" ;;
+		# uv.lock 을 고치지 않도록 --frozen 으로 실행한다.
+		mdt-mcp)         echo "uv run --frozen mdt-mcp" ;;
+	esac
+}
+
+# 구성 요소에 더할 환경 변수 (KEY=VALUE ...)
+env_of() {
+	case $1 in
+		# systemd 서비스 템플릿(mdt-operation-http.template)과 같은 값을 준다.
+		mdt-operation) echo "PYTHONPATH=.${PYTHONPATH:+:$PYTHONPATH} LOCAL_HOST=${LOCAL_HOST:-${MDT_HOST:-localhost}}"\
+							"MDT_ENDPOINT=${MDT_ENDPOINT:-${MDT_URL:-}}" ;;
+		# 백그라운드 실행이므로 개발 서버가 브라우저를 열지 않게 한다.
+		mdt-gui-front) echo "BROWSER=none" ;;
+		# mdt-mcp 는 MDT_URL 을 그대로 읽는다. 워크플로우 툴은 MDT_WORKFLOW_URL 이 있어야 등록되므로
+		# .mdtrc 의 MDT_WORKFLOW_ENDPOINT 로 채운다. status 가 보는 포트와 같은 포트로 띄우도록 FASTMCP_PORT 를 준다.
+		mdt-mcp) echo "MDT_WORKFLOW_URL=${MDT_WORKFLOW_URL:-${MDT_WORKFLOW_ENDPOINT:-}} FASTMCP_PORT=$(port_of mdt-mcp)" ;;
+	esac
+}
+
+# 설정 파일에서 포트를 읽는다. 읽지 못하면 기본값을 쓴다.
+yaml_server_port() {		# 'server:' 아래의 'port:' 값
+	awk '/^server:/ {s=1; next} s && /^[^ \t#]/ {s=0} s && /^[ \t]+port:/ {print $2; exit}' "$1" 2>/dev/null
+}
+port_of() {
+	local dir port=''
+	dir=$(workdir_of "$1")
+	case $1 in
+		mdt-manager|mdt-operation) port=$(yaml_server_port "$dir/config/application.yml") ;;
+		mdt-workflow)    port=$(sed -n 's/^server\.port[ \t]*=[ \t]*\([0-9]*\).*/\1/p' "$dir/config/application.properties" 2>/dev/null | head -1) ;;
+		mdt-gui-backend) port=$(sed -n 's/^PORT=\([0-9]*\).*/\1/p' "$dir/.env" 2>/dev/null | head -1) ;;
+		mdt-gui-front)   port=$(sed -n 's/^PORT=\([0-9]*\).*/\1/p' "$dir/.env.development" 2>/dev/null | head -1) ;;
+		mdt-mcp)         port=${FASTMCP_PORT:-} ;;
+	esac
+	port=$(printf '%s' "$port" | tr -cd '0-9')			# 줄 끝의 CR 이나 공백을 걸러낸다
+	if [ -z "$port" ]; then
+		case $1 in
+			mdt-manager) port=12985 ;; mdt-operation) port=12987 ;; mdt-workflow) port=12989 ;;
+			mdt-gui-backend) port=10100 ;; mdt-gui-front) port=12986 ;; mdt-mcp) port=12988 ;;
+		esac
+	fi
+	echo "$port"
+}
+
+pid_file_of() { echo "$RUN_DIR/$1.pid"; }
+log_file_of() { echo "$RUN_DIR/$1.log"; }
+
+# ---------------------------------------------------------------------------
+# 프로세스 조회
+# ---------------------------------------------------------------------------
+
+# PID 파일에 기록된, 살아 있는 프로세스의 PID. 없거나 죽었으면 빈 문자열.
+managed_pid() {
+	local pf pid
+	pf=$(pid_file_of "$1")
+	[ -f "$pf" ] || return 0
+	pid=$(cat "$pf" 2>/dev/null)
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+		echo "$pid"
+	fi
+}
+
+is_listening() {
+	[ "$(ss -Hltn "sport = :$1" 2>/dev/null | wc -l)" -gt 0 ]
+}
+
+# 구성 요소의 프로세스 명령줄에 나타나는 표식 (jar 파일 이름, 메인 클래스).
+# 작업 디렉터리가 다른 곳(예: IDE, gradle bootRun)에서 띄운 서버를 알아보는 데 쓴다.
+# mdt-gui 의 프로세스는 명령(node, react-scripts)이 일반적이어서 표식을 두지 않는다.
+signatures_of() {
+	case $1 in
+		mdt-manager)   echo "mdt-manager-all.jar mdt.MDTInstanceApplication" ;;
+		mdt-operation) echo "mdt-operation-http.jar mdt.operation.server.MDTOperationServerApplication" ;;
+		mdt-workflow)  echo "mdt-workflow-all.jar mdt.workflow.MDTWorkflowManagerApplication" ;;
+		mdt-mcp)       echo "mdt-mcp mdt_mcp" ;;		# '.venv/bin/mdt-mcp', 'python -m mdt_mcp'
+	esac
+}
+
+# 프로세스의 명령줄 인자 중 하나가 구성 요소의 표식과 같은지 검사한다.
+# 인자 단위로 비교하고(부분 문자열 아님), jar 는 경로를 뗀 파일 이름으로 비교한다.
+has_signature() {
+	local pid=$1 sigs arg sig
+	sigs=$(signatures_of "$2")
+	[ -n "$sigs" ] || return 1
+	while IFS= read -r -d '' arg; do
+		for sig in $sigs; do
+			if [ "$arg" = "$sig" ] || [ "${arg##*/}" = "$sig" ]; then
+				return 0
+			fi
+		done
+	done < "/proc/$pid/cmdline" 2>/dev/null
+	return 1
+}
+
+# 포트를 열고 있는 프로세스 중, 이 구성 요소의 것으로 확인된 프로세스의 PID.
+# pmdt 밖에서(예: start_demo.sh, IDE) 띄운 서버를 찾는 데 쓴다. 이 구성 요소의 작업 디렉터리에서
+# 실행되었거나, 명령줄에 이 구성 요소의 표식(signatures_of)이 있어야 하므로 같은 포트를 쓰는 다른
+# 프로그램을 이 서버로 오인하지 않는다.
+unmanaged_pid() {
+	local port dir pid
+	port=$(port_of "$1")
+	dir=$(workdir_of "$1")
+	for pid in $(ss -Hltnp "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+		if [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$(readlink -f "$dir")" ] || has_signature "$pid" "$1"; then
+			echo "$pid"
+			return 0
+		fi
+	done
+}
+
+# ---------------------------------------------------------------------------
+# 구성 요소 단위 동작
+# ---------------------------------------------------------------------------
+
+# yarn 으로 실행하는 구성 요소의 작업 디렉터리에 node_modules 가 없으면 먼저 의존 패키지를 설치한다.
+# yarn.lock 을 고치지 않도록 --frozen-lockfile 로 설치하고, 출력은 구성 요소의 로그에 남긴다.
+install_node_modules() {
+	local comp=$1 dir=$2 cmd=$3 log=$4
+	case $cmd in yarn\ *) ;; *) return 0 ;; esac
+	[ -f "$dir/package.json" ] && [ ! -d "$dir/node_modules" ] || return 0
+
+	echo -n "  $comp: node_modules not found, installing dependencies (yarn install) ... "
+	if (cd "$dir" && yarn install --frozen-lockfile) </dev/null >>"$log" 2>&1; then
+		echo "done"
+	else
+		echo "failed. Last lines of log ($log):"
+		tail -n 20 "$log" | sed 's/^/      /'
+		return 1
+	fi
+}
+
+start_component() {
+	local comp=$1 dir cmd port pid log pf envs elapsed=0
+	dir=$(workdir_of "$comp"); cmd=$(command_of "$comp"); port=$(port_of "$comp")
+	log=$(log_file_of "$comp"); pf=$(pid_file_of "$comp"); envs=$(env_of "$comp")
+
+	pid=$(managed_pid "$comp")
+	if [ -n "$pid" ]; then
+		echo "  $comp: already running (pid=$pid, port=$port)"
+		return 0
+	fi
+	pid=$(unmanaged_pid "$comp")
+	if [ -n "$pid" ]; then
+		echo "  $comp: already running outside pmdt (pid=$pid, port=$port) — not starting"
+		return 0
+	fi
+	if is_listening "$port"; then
+		echo "  $comp: cannot start, port $port is in use by another program" >&2
+		return 1
+	fi
+	if [ ! -d "$dir" ]; then
+		echo "  $comp: working directory not found: $dir" >&2
+		return 1
+	fi
+
+	mkdir -p "$RUN_DIR"
+	[ -f "$log" ] && mv -f "$log" "$log.1"			# 직전 실행의 로그는 하나만 남긴다
+	install_node_modules "$comp" "$dir" "$cmd" "$log" || return 1
+	# 새 세션(=프로세스 그룹)으로 띄워, 종료할 때 yarn 이 띄운 node 같은 자식까지 함께 끝낸다.
+	# 'exec' 으로 bash 를 명령으로 바꾸므로 기록되는 PID 가 곧 프로세스 그룹 ID 다.
+	(
+		cd "$dir" || exit 1
+		# shellcheck disable=SC2086
+		exec env $envs setsid bash -c "exec $cmd" </dev/null >>"$log" 2>&1
+	) &
+	pid=$!
+	echo "$pid" > "$pf"
+
+	echo -n "$comp: starting (pid=$pid, port=$port) "
+	while [ "$elapsed" -lt "$START_TIMEOUT" ]; do
+		if ! kill -0 "$pid" 2>/dev/null; then
+			echo "— failed: process exited. Last lines of log ($log):"
+			tail -n 20 "$log" | sed 's/^/      /'
+			rm -f "$pf"
+			return 1
+		fi
+		if is_listening "$port"; then
+			echo " started (${elapsed}s)"
+			return 0
+		fi
+		sleep 1; elapsed=$((elapsed + 1)); echo -n "."
+	done
+	echo "— port did not open within ${START_TIMEOUT}s. The process is still running (log: $log)"
+	return 1
+}
+
+# 프로세스(또는 프로세스 그룹)에 TERM 을 보내고, 시간 안에 끝나지 않으면 KILL 한다.
+terminate() {
+	local target=$1 label=$2 elapsed=0
+	kill -TERM -- "$target" 2>/dev/null || return 0
+	while kill -0 -- "$target" 2>/dev/null; do
+		if [ "$elapsed" -ge "$STOP_TIMEOUT" ]; then
+			echo -n " did not exit within ${STOP_TIMEOUT}s, killing (KILL)"
+			kill -KILL -- "$target" 2>/dev/null
+			sleep 1
+			break
+		fi
+		sleep 1; elapsed=$((elapsed + 1))
+	done
+	echo " — terminated ($label)"
+}
+
+stop_component() {
+	local comp=$1 pid pf
+	pf=$(pid_file_of "$comp")
+	pid=$(managed_pid "$comp")
+	if [ -n "$pid" ]; then
+		echo -n "$comp: terminating (pid=$pid)"
+		terminate "-$pid" "pgid=$pid"
+		rm -f "$pf"
+		return 0
+	fi
+	rm -f "$pf"										# 죽은 프로세스의 PID 파일 정리
+
+	pid=$(unmanaged_pid "$comp")
+	if [ -n "$pid" ]; then
+		# pmdt 가 띄우지 않았으므로 그룹이 아니라 서버 프로세스 하나만 끝낸다 (띄운 터미널의 셸은 건드리지 않는다).
+		echo -n "  $comp: terminating server running outside pmdt (pid=$pid)"
+		terminate "$pid" "pid=$pid"
+		return 0
+	fi
+	echo "  $comp: not running"
+}
+
+status_component() {
+	local comp=$1 pid port state uptime=''
+	port=$(port_of "$comp")
+	pid=$(managed_pid "$comp")
+	if [ -n "$pid" ]; then
+		if is_listening "$port"; then state="running"; else state="starting"; fi
+	else
+		pid=$(unmanaged_pid "$comp")
+		if [ -n "$pid" ]; then
+			state="running (outside pmdt)"
+		elif [ -f "$(pid_file_of "$comp")" ]; then
+			state="dead (stale PID file)"; pid='-'
+		else
+			state="stopped"; pid='-'
+		fi
+	fi
+	[ "$pid" != '-' ] && uptime=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')
+	# 상태 열은 길이가 일정하지 않으므로 맨 끝에 둔다.
+	printf "  %-16s %-8s %-6s %-10s %s\n" "$comp" "$pid" "$port" "${uptime:--}" "$state"
+	[ "$state" = "running" ] || [ "$state" = "running (outside pmdt)" ]
+}
+
+# ---------------------------------------------------------------------------
+# 서버 단위 동작
+# ---------------------------------------------------------------------------
+
+# 서버의 구성 요소 중 대상으로 고른 것(selected_comps)만 다룬다.
+selected_components_of() {
+	local comp
+	for comp in $(components_of "$1"); do
+		[ -n "${selected_comps[$comp]:-}" ] && echo "$comp"
+	done
+}
+
+start_server() {
+	local comp rc=0
+	for comp in $(selected_components_of "$1"); do
+		start_component "$comp" || rc=1
+	done
+	return $rc
+}
+
+stop_server() {
+	local comps comp i
+	read -r -d '' -a comps < <(selected_components_of "$1")
+	for (( i=${#comps[@]}-1; i>=0; i-- )); do			# 프론트를 먼저, 백엔드를 나중에 끝낸다
+		stop_component "${comps[$i]}"
+	done
+}
+
+status_server() {
+	local comp rc=0
+	for comp in $(selected_components_of "$1"); do
+		status_component "$comp" || rc=1
+	done
+	return $rc
+}
+
+usage() {
+	cat <<EOF
+Usage: pmdt <command> <target>...
+
+Commands
+  start    start servers (waits until their ports open)
+  stop     stop servers
+  status   show the running state of servers (all if no target is given)
+
+Targets (multiple allowed, e.g. pmdt start mdt-manager mdt-workflow)
+  mdt-manager | mdt-operation | mdt-workflow | mdt-gui | mdt-mcp | all
+  mdt-gui means both mdt-gui-backend and mdt-gui-front. Give one of those names to handle only one.
+  all means every server. Regardless of the given order, targets are started in the order
+  ${SERVERS[*]} and stopped in reverse. A target given more than once is applied once.
+
+PID files and console logs: $RUN_DIR/<component>.{pid,log}
+Exit codes: 0 success, 1 failure, 2 usage error, 3 (status) some component is not running
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+if [ $# -lt 1 ]; then
+	usage >&2
+	exit 2
+fi
+action=$1
+shift
+
+# status 는 대상이 없으면 모든 서버(all)를 대상으로 한다. start/stop 은 대상을 반드시 주어야 한다.
+if [ $# -eq 0 ]; then
+	if [ "$action" = status ]; then
+		set -- all
+	else
+		usage >&2
+		exit 2
+	fi
+fi
+
+# 대상을 모두 검사한 뒤에 동작한다. 잘못된 대상이 섞여 있으면 아무 서버도 건드리지 않는다.
+# 대상은 구성 요소 단위로 고른다: 서버 이름은 그 서버의 모든 구성 요소, 구성 요소 이름은 그것 하나다.
+declare -A selected_comps=()
+select_server() {
+	local comp
+	for comp in $(components_of "$1"); do selected_comps[$comp]=1; done
+}
+for target in "$@"; do
+	case $target in
+		all) for server in "${SERVERS[@]}"; do select_server "$server"; done ;;
+		mdt-manager|mdt-operation|mdt-workflow|mdt-gui|mdt-mcp) select_server "$target" ;;
+		mdt-gui-backend|mdt-gui-front) selected_comps[$target]=1 ;;
+		*) echo "Unknown target: $target" >&2; usage >&2; exit 2 ;;
+	esac
+done
+
+# 준 순서와 관계없이 SERVERS 순서(시작 순서)로 정렬하고 중복을 없앤다.
+targets=()
+for server in "${SERVERS[@]}"; do
+	[ -n "$(selected_components_of "$server")" ] && targets+=("$server")
+done
+
+rc=0
+case $action in
+	start)
+		for server in "${targets[@]}"; do
+			# echo "[$server]"
+			start_server "$server" || rc=1
+		done
+		;;
+	stop)
+		for (( i=${#targets[@]}-1; i>=0; i-- )); do
+			# echo "[${targets[$i]}]"
+			stop_server "${targets[$i]}"
+		done
+		;;
+	status)
+		printf "  %-16s %-8s %-6s %-10s %s\n" "COMPONENT" "PID" "PORT" "UPTIME" "STATE"
+		for server in "${targets[@]}"; do
+			status_server "$server" || rc=3				# LSB 관례: 실행 중이 아닌 것이 있으면 3
+		done
+		;;
+	*)
+		echo "Unknown command: $action" >&2; usage >&2; exit 2 ;;
+esac
+exit $rc

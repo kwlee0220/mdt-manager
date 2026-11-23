@@ -187,7 +187,10 @@ public class JarInstanceManager extends AbstractJpaInstanceManager<JpaInstance> 
 	private final JarExecutionListener m_execListener = new JarExecutionListener() {
 		@Override
 		public void statusChanged(String id, MDTInstanceStatus status, String endpoint) {
-			JarInstanceManager.this.transitionStatus(id, status, endpoint);
+			// RUNNING이면 인스턴스가 알린 취소 엔드포인트 주소도 함께 기록한다(다른 상태에서는 지워진다).
+			String opControlEndpoint = (status == MDTInstanceStatus.RUNNING)
+										? m_executor.getOperationControlEndpoint(id) : null;
+			JarInstanceManager.this.transitionStatus(id, status, endpoint, opControlEndpoint);
 		}
 		
 		@Override

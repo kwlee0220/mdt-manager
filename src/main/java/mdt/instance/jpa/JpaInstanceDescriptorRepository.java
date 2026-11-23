@@ -31,18 +31,19 @@ public interface JpaInstanceDescriptorRepository extends CrudRepository<JpaInsta
 	
 	@Modifying
 	@Transactional
-	@Query("UPDATE JpaInstanceDescriptor d SET d.status = 'STOPPED', d.baseEndpoint = null")
+	@Query("UPDATE JpaInstanceDescriptor d SET d.status = 'STOPPED', d.baseEndpoint = null, "
+			+ "d.operationControlEndpoint = null")
 	public int resetAll();
 	
 	/**
-	 * 상태가 {@code from}일 때만 {@code to}로 바꾼다(조건부 UPDATE, 원자적). endpoint는 지운다.
+	 * 상태가 {@code from}일 때만 {@code to}로 바꾼다(조건부 UPDATE, 원자적). endpoint와 취소 엔드포인트 주소는 지운다.
 	 *
 	 * @return	바뀐 행 수(0 또는 1).
 	 */
 	@Modifying
 	@Transactional
-	@Query("UPDATE JpaInstanceDescriptor d SET d.status = :to, d.baseEndpoint = null "
-			+ "WHERE d.instanceId = :instId AND d.status = :from")
+	@Query("UPDATE JpaInstanceDescriptor d SET d.status = :to, d.baseEndpoint = null, "
+			+ "d.operationControlEndpoint = null WHERE d.instanceId = :instId AND d.status = :from")
 	public int compareAndSetStatus(@Param("instId") String instId, @Param("from") MDTInstanceStatus from,
 									@Param("to") MDTInstanceStatus to);
 }

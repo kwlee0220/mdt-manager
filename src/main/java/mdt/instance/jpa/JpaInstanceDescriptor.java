@@ -82,6 +82,8 @@ public class JpaInstanceDescriptor {
 	@Column(name="instance_id", length=64, unique=true) private String instanceId;
 	@Column(name="status") @Enumerated(EnumType.STRING) private MDTInstanceStatus status;
 	@Column(name="base_endpoint", length=255) private String baseEndpoint;
+	// AAS 연산 취소 엔드포인트 주소. RUNNING이고 인스턴스가 취소 엔드포인트를 연 경우에만 값이 있다.
+	@Column(name="operation_control_endpoint", length=255) private String operationControlEndpoint;
 	@Column(name="arguments", length=255) private String arguments;
 	
 	@Column(name="aas_id", length=255, nullable=false, unique=true) private String aasId;
@@ -477,6 +479,7 @@ public class JpaInstanceDescriptor {
 		desc.setId(getInstanceId());
 		desc.setStatus(getStatus());
 		desc.setBaseEndpoint(getBaseEndpoint());
+		desc.setOperationControlEndpoint(getOperationControlEndpoint());
 		desc.setAasId(getAasId());
 		desc.setAasIdShort(getAasIdShort());
 		desc.setGlobalAssetId(getGlobalAssetId());

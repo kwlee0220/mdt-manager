@@ -33,7 +33,7 @@ import utils.KeyValue;
 import utils.StopWatch;
 import utils.Throwables;
 import utils.Tuple;
-import utils.UnitUtils;
+import utils.Durations;
 import utils.func.Try;
 import utils.io.EnvironmentFileLoader;
 import utils.io.FileUtils;
@@ -71,6 +71,11 @@ public class JarInstanceExecutor {
 	static final String PID_FILE_NAME = "mdt-instance.pid";
 	/** mdt-instance가 시작을 마치면 표준 출력에 찍는 마커({@code MDTInstanceMain}과 같아야 한다). */
 	static final String STARTED_MARKER = "[***MARKER***]";
+	/**
+	 * mdt-instance가 AAS 연산 취소 엔드포인트를 열면 시작 마커보다 먼저 표준 출력에 찍는 줄의 접두어
+	 * ({@code MDTInstanceMain.OPERATION_CONTROL_MARKER}와 같아야 한다). 줄의 마지막 단어가 취소 엔드포인트 주소다.
+	 */
+	static final String OPERATION_CONTROL_MARKER = "[***OPCONTROL***]";
 
 	private final MDTInstanceManagerConfiguration m_mgrConfig;
 	private final JarExecutorConfiguration m_execConfig;
@@ -378,6 +383,19 @@ public class JarInstanceExecutor {
     }
 
     /**
+     * 주어진 식별자의 MDTInstance가 연 AAS 연산 취소 엔드포인트의 주소를 반환한다.
+     *
+     * @param instanceId 조회 대상 MDTInstance 식별자.
+     * @return 취소 엔드포인트 주소. 인스턴스가 RUNNING이 아니거나 취소 엔드포인트를 열지 않았으면 {@code null}.
+     */
+    public String getOperationControlEndpoint(String instanceId) {
+    	return m_guard.get(() -> {
+    		ProcessDesc desc = m_runningInstances.get(instanceId);
+    		return (desc != null && desc.m_status == MDTInstanceStatus.RUNNING) ? desc.m_opControlEndpoint : null;
+    	});
+    }
+
+    /**
      * 주어진 식별자의 MDTInstance 현재 상태와 endpoint를 반환한다.
      * <p>
      * 본 실행기가 관리하지 않는 인스턴스는 {@code (STOPPED, null)}로 간주된다.
@@ -605,11 +623,39 @@ public class JarInstanceExecutor {
 		return true;
 	}
 
+	/**
+	 * 인스턴스 표준 출력 로그에서 취소 엔드포인트 줄({@link #OPERATION_CONTROL_MARKER})을 찾아 주소를 꺼낸다.
+	 *
+	 * @param stdoutLogFile	인스턴스 표준 출력 로그 파일.
+	 * @return	마지막으로 찍힌 취소 엔드포인트 주소. 줄이 없거나 파일을 읽지 못하면 {@code null}.
+	 */
+	static String findOperationControlEndpoint(File stdoutLogFile) {
+		try {
+			String content = new String(Files.readAllBytes(stdoutLogFile.toPath()), StandardCharsets.UTF_8);
+			String found = null;
+			for ( String line: content.split("\\R") ) {
+				int idx = line.indexOf(OPERATION_CONTROL_MARKER);
+				if ( idx >= 0 ) {
+					String[] parts = line.substring(idx).trim().split("\\s+");
+					if ( parts.length > 1 ) {
+						found = parts[parts.length-1];
+					}
+				}
+			}
+			return found;
+		}
+		catch ( IOException e ) {
+			s_logger.warn("failed to read the operation control endpoint: file={}, cause={}", stdoutLogFile, "" + e);
+			return null;
+		}
+	}
+	
 	private static class ProcessDesc {
 		private final String m_id;
 		private Process m_process;
 		private MDTInstanceStatus m_status;
 		private String m_endpoint = null;
+		private String m_opControlEndpoint = null;
 		private final File m_stdoutLogFile;
 		
 		public ProcessDesc(String id, Process process, MDTInstanceStatus status, File stdoutLogFile) {
@@ -658,6 +704,9 @@ public class JarInstanceExecutor {
 			// 또는 대기 시간이 경과한 경우에 대한 처리.
 			
 			final KeyValue<Integer,String> sentinel = finder.getSentinel();
+			// 취소 엔드포인트 줄은 시작 마커보다 먼저 찍히므로, 마커를 찾았으면 로그에 이미 있다. 파일 읽기는 잠금 밖에서 한다.
+			final String opControlEndpoint = (sentinel != null && sentinel.key() == 0)
+											? findOperationControlEndpoint(procDesc.m_stdoutLogFile) : null;
 			boolean[] shouldDestroy = { false };
 			Tuple<MDTInstanceStatus,String> result = m_guard.get(() -> {
 				if ( sentinel != null && sentinel.key() == 0 ) {
@@ -679,13 +728,14 @@ public class JarInstanceExecutor {
 					else {
 						String[] parts = sentinel.value().split(" ");
 						procDesc.m_endpoint = parts[parts.length-1];
+						procDesc.m_opControlEndpoint = opControlEndpoint;
 						procDesc.m_status = MDTInstanceStatus.RUNNING;
 
 						if ( s_logger.isInfoEnabled() ) {
 							long elapsedMillis = Duration.between(started, Instant.now()).toMillis();
-				    		String elapsedStr = UnitUtils.toSecondString(elapsedMillis);
-				    		s_logger.info("started MDTInstance: id={}, endpoint={}, elapsed={}",
-				    						instId, procDesc.m_endpoint, elapsedStr);
+				    		String elapsedStr = Durations.formatShort(elapsedMillis);
+				    		s_logger.info("started MDTInstance: id={}, endpoint={}, operationControl={}, elapsed={}",
+				    						instId, procDesc.m_endpoint, procDesc.m_opControlEndpoint, elapsedStr);
 						}
 
 						notifyStatusChanged(procDesc);

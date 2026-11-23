@@ -413,7 +413,9 @@ public class MDTInstanceManagerController implements InitializingBean {
     @Tag(name = "MDTInstance 관리")
     @Operation(summary = "MDTInstance을 등록시킨다.")
     @Parameters({
-    	@Parameter(name = "id", description="등록시킬 MDTInstance 식별자")
+    	@Parameter(name = "id", description="등록시킬 MDTInstance 식별자"),
+    	@Parameter(name = "operationControlEndpoint",
+    				description="MDTInstance의 AAS 연산 취소 엔드포인트 주소(선택). 인스턴스가 취소 엔드포인트를 연 경우에만 보낸다.")
     })
     @io.swagger.v3.oas.annotations.parameters.RequestBody(
     	description="등록시킬 MDTInstance의 접속 endpoint URL",
@@ -438,7 +440,9 @@ public class MDTInstanceManagerController implements InitializingBean {
 						})
     })
     @PostMapping("/registry/{id}")
-    public ResponseEntity<?> registerInstance(@PathVariable("id") String id, @RequestBody String repoEndpoint)
+    public ResponseEntity<?> registerInstance(@PathVariable("id") String id, @RequestBody String repoEndpoint,
+    								@RequestParam(name="operationControlEndpoint", required=false)
+    								String opControlEndpoint)
     	throws InterruptedException, IOException {
     	if ( !(m_instanceManager instanceof ExternalInstanceManager) ) {
     		// 지원하지 않는 기능은 501이다(advice).
@@ -447,7 +451,7 @@ public class MDTInstanceManagerController implements InitializingBean {
     	}
     	
     	ExternalInstanceManager extInstMgr = (ExternalInstanceManager)m_instanceManager;
-    	ExternalInstance intance = extInstMgr.register(id, repoEndpoint);
+    	ExternalInstance intance = extInstMgr.register(id, repoEndpoint, opControlEndpoint);
 
 		return jsonOk(MDTModelSerDe.toJsonString(intance.getInstanceDescriptor()));
     }

@@ -87,7 +87,8 @@ public class JarInstance extends JpaInstance {
 		try {
 			Tuple<MDTInstanceStatus,String> actual = executor.getStatus(getId());
 			if ( actual._1 != MDTInstanceStatus.STOPPED ) {
-				getInstanceManager().transitionStatus(getId(), actual._1, actual._2);
+				getInstanceManager().transitionStatus(getId(), actual._1, actual._2,
+														executor.getOperationControlEndpoint(getId()));
 			}
 			else if ( reloadInstanceDescriptor().getStatus() == MDTInstanceStatus.STARTING
 					|| reloadInstanceDescriptor().getStatus() == MDTInstanceStatus.STOPPED ) {

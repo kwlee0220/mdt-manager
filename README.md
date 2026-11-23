@@ -129,6 +129,9 @@ src/main/java/mdt/
 - `DELETE /instances/{id}` — 인스턴스 삭제
 - `PUT    /instances/{id}/start`, `PUT /instances/{id}/stop` — 시작/중지
 - `GET    /instances/{id}/model/...` — 모델/submodel/parameter/operation 조회
+- `POST   /registry/{id}`, `DELETE /registry/{id}` — 외부(`external`) 인스턴스의 등록·해제. 본문은 인스턴스의 저장소 주소(평문)이고, 쿼리 파라미터 `operationControlEndpoint`(선택)로 AAS 연산 취소 엔드포인트 주소를 받는다
 - `GET/PUT /submodel-element` — Submodel Element 접근
+
+인스턴스 정보(`InstanceDescriptor`)의 `operationControlEndpoint`는 인스턴스가 연 AAS 연산 취소 엔드포인트의 주소다. 인스턴스가 RUNNING이고 취소 엔드포인트를 열었을 때만 값이 있다. `jar` 인스턴스는 표준 출력의 `[***OPCONTROL***]` 줄로, `external` 인스턴스는 등록 요청으로 알린다. `docker` 인스턴스는 아직 지원하지 않는다(항상 `null`).
 
 OpenAPI(Swagger) 문서는 springdoc 설정에 따라 `/swagger-ui.html`에서 확인할 수 있습니다.

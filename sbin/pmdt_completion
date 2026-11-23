@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#
+# pmdt_completion — `pmdt` 명령의 bash completion.
+#
+#   pmdt <start|stop|status> <mdt-manager|mdt-operation|mdt-workflow|mdt-gui|mdt-mcp|all>...
+#   (mdt-gui 의 구성 요소 mdt-gui-backend, mdt-gui-front 도 대상으로 준다)
+#
+# 첫 번째 인자에서는 명령(start/stop/status)을, 두 번째 인자부터는 대상 서버를 완성한다.
+# 대상은 여러 개를 줄 수 있으므로, 이미 입력한 대상은 다시 권하지 않는다. 'all' 은 첫 번째 대상으로만
+# 권하며, 'all' 을 입력한 뒤에는 더 권하지 않는다.
+# bash-completion 패키지 없이 동작한다.
+#
+# 설치: .mdtrc 등 셸 초기화 파일에서 읽는다.
+#
+#   [ -f "$MDT_HOME/sbin/completion/pmdt_completion" ] && \
+#       source "$MDT_HOME/sbin/completion/pmdt_completion"
+
+_pmdt_complete() {
+	local cur=${COMP_WORDS[COMP_CWORD]}
+	local commands="start stop status"
+	local servers="mdt-manager mdt-operation mdt-workflow mdt-gui mdt-gui-backend mdt-gui-front mdt-mcp"
+
+	COMPREPLY=()
+	if [ "$COMP_CWORD" -eq 1 ]; then
+		mapfile -t COMPREPLY < <(compgen -W "$commands" -- "$cur")
+		return 0
+	fi
+
+	# 명령이 맞을 때만 대상을 보인다. 잘못된 명령 뒤에 대상을 권하면 실행해도 실패한다.
+	case ${COMP_WORDS[1]} in
+		start|stop|status) ;;
+		*) return 0 ;;
+	esac
+
+	# 지금 완성 중인 단어를 뺀, 이미 입력한 대상들
+	local i word candidates='' used=' '
+	for (( i=2; i<COMP_CWORD; i++ )); do
+		word=${COMP_WORDS[$i]}
+		[ "$word" = all ] && return 0			# all 은 모든 서버이므로 더 권할 것이 없다
+		used+="$word "
+	done
+
+	[ "$COMP_CWORD" -eq 2 ] && candidates="all"
+	for word in $servers; do
+		case $used in
+			*" $word "*) ;;
+			*) candidates+=" $word" ;;
+		esac
+	done
+	mapfile -t COMPREPLY < <(compgen -W "$candidates" -- "$cur")
+}
+
+# 이름으로 부를 때와 전체 경로로 부를 때 모두 완성한다.
+complete -F _pmdt_complete pmdt "${MDT_HOME:-$HOME/mdt}/sbin/pmdt"

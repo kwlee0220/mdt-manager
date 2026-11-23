@@ -676,8 +676,25 @@ public abstract class AbstractJpaInstanceManager<T extends JpaInstance>
 	 * @param endpoint	새 endpoint(RUNNING이 아니면 보통 {@code null}).
 	 */
 	public void transitionStatus(String id, MDTInstanceStatus status, @Nullable String endpoint) {
+		transitionStatus(id, status, endpoint, null);
+	}
+	
+	/**
+	 * 인스턴스의 상태 전이를 기록한다. {@link #transitionStatus(String, MDTInstanceStatus, String)}와 같고,
+	 * AAS 연산 취소 엔드포인트 주소도 함께 기록한다.
+	 * <p>
+	 * 취소 엔드포인트 주소는 RUNNING 전이에서만 기록하고, 다른 상태로 바뀌면 항상 지운다. 그래서 RUNNING으로 알릴 때는
+	 * 알고 있는 주소를 매번 넘겨야 한다({@code null}을 넘기면 지워진다).
+	 *
+	 * @param id						인스턴스 id.
+	 * @param status					새 상태.
+	 * @param endpoint					새 endpoint(RUNNING이 아니면 보통 {@code null}).
+	 * @param operationControlEndpoint	취소 엔드포인트 주소. 없으면 {@code null}.
+	 */
+	public void transitionStatus(String id, MDTInstanceStatus status, @Nullable String endpoint,
+								@Nullable String operationControlEndpoint) {
 		try {
-			updateInstanceDescriptor(id, status, endpoint);
+			updateInstanceDescriptor(id, status, endpoint, operationControlEndpoint);
 		}
 		catch ( ResourceNotFoundException e ) {
 			getLogger().debug("no descriptor to update status (already removed?): id={}, status={}", id, status);
@@ -705,10 +722,12 @@ public abstract class AbstractJpaInstanceManager<T extends JpaInstance>
 		Globals.EVENT_BUS.post(ev);
 	}
 	
-	protected void updateInstanceDescriptor(String id, MDTInstanceStatus status, String endpoint) {
+	protected void updateInstanceDescriptor(String id, MDTInstanceStatus status, String endpoint,
+											@Nullable String operationControlEndpoint) {
 		updateInstanceDescriptor(id, desc -> {
 			desc.setStatus(status);
 			desc.setBaseEndpoint(endpoint);
+			desc.setOperationControlEndpoint(status == MDTInstanceStatus.RUNNING ? operationControlEndpoint : null);
 		});
 	}
 	

@@ -80,7 +80,7 @@ public class ExternalInstanceManagerRegistrationTest {
 
 	@Test
 	public void unregisterIsPersisted() throws Exception {
-		m_manager.register("ext1", "https://localhost:10443/api/v3.0");
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", null);
 		JpaInstanceDescriptor registered = m_repos.instances().findByInstanceId("ext1").orElseThrow();
 		assertEquals(MDTInstanceStatus.RUNNING, registered.getStatus());
 		assertEquals("https://localhost:10443/api/v3.0", registered.getBaseEndpoint());
@@ -89,6 +89,29 @@ public class ExternalInstanceManagerRegistrationTest {
 		JpaInstanceDescriptor unregistered = m_repos.instances().findByInstanceId("ext1").orElseThrow();
 		assertEquals(MDTInstanceStatus.STOPPED, unregistered.getStatus());
 		assertNull(unregistered.getBaseEndpoint());
+	}
+
+	/**
+	 * 등록 요청에 함께 온 AAS 연산 취소 엔드포인트 주소를 기록하고, RUNNING이 아니게 되면 지운다.
+	 */
+	@Test
+	public void operationControlEndpointFollowsRunningState() throws Exception {
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", "https://localhost:19081");
+		JpaInstanceDescriptor registered = m_repos.instances().findByInstanceId("ext1").orElseThrow();
+		assertEquals("https://localhost:19081", registered.getOperationControlEndpoint());
+		assertEquals("https://localhost:19081", registered.toInstanceDescriptor().getOperationControlEndpoint());
+
+		// 다음 등록(heartbeat)에서 주소가 빠지면(취소 엔드포인트를 닫고 재시작) 지운다.
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", null);
+		assertNull(m_repos.instances().findByInstanceId("ext1").orElseThrow().getOperationControlEndpoint());
+
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", "https://localhost:19081");
+		m_manager.unregister("ext1");
+		assertNull(m_repos.instances().findByInstanceId("ext1").orElseThrow().getOperationControlEndpoint());
+
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", "https://localhost:19081");
+		m_repos.instances().resetAll();
+		assertNull(m_repos.instances().findByInstanceId("ext1").orElseThrow().getOperationControlEndpoint());
 	}
 
 	/**
@@ -105,7 +128,7 @@ public class ExternalInstanceManagerRegistrationTest {
 		};
 		Globals.EVENT_BUS.register(listener);
 		try {
-			m_manager.register("ext1", "https://localhost:10443/api/v3.0");
+			m_manager.register("ext1", "https://localhost:10443/api/v3.0", null);
 			m_manager.unregister("ext1");
 		}
 		finally {
@@ -119,7 +142,7 @@ public class ExternalInstanceManagerRegistrationTest {
 	 */
 	@Test
 	public void runningOrStoppingInstanceCannotBeRemoved() throws Exception {
-		m_manager.register("ext1", "https://localhost:10443/api/v3.0");
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", null);
 		assertThrows(InvalidResourceStatusException.class, () -> m_manager.removeInstance("ext1"));
 		m_manager.transitionStatus("ext1", MDTInstanceStatus.STOPPING, null);
 		assertThrows(InvalidResourceStatusException.class, () -> m_manager.removeInstance("ext1"));
@@ -145,7 +168,7 @@ public class ExternalInstanceManagerRegistrationTest {
 		m_repos.instances().save(desc);
 
 		long before = System.currentTimeMillis();
-		m_manager.register("ext1", "https://localhost:10443/api/v3.0");
+		m_manager.register("ext1", "https://localhost:10443/api/v3.0", null);
 		String args = m_repos.instances().findByInstanceId("ext1").orElseThrow().getArguments();
 		long lastModified = mdt.model.MDTModelSerDe.getJsonMapper()
 										.readValue(args, ExternalInstanceArguments.class).getLastModified();

@@ -73,6 +73,7 @@ cd docker && ./build_image.sh --tag <VERSION>
   - `MDTInstanceManagerConfiguration` — `instance-manager.*` 설정 바인딩.
   - `MDTInstanceStatusMqttPublisher`, `MqttConfiguration` — 상태 MQTT 발행.
 - `mdt/exector/jar/` — JAR 인스턴스 실행기(`JarInstanceExecutor`, 리스너 등).
+- **AAS 연산 취소 엔드포인트 주소** — `JpaInstanceDescriptor.operationControlEndpoint`(컬럼 `operation_control_endpoint`, `ddl-auto: update`로 추가됨) → `InstanceDescriptor.operationControlEndpoint`. RUNNING일 때만 값이 있다: `AbstractJpaInstanceManager.transitionStatus(id, status, endpoint, opControl)`이 RUNNING에서만 기록하고 다른 상태에서는 지우며(3인자 판은 `null`을 넘긴다), `resetAll`/`compareAndSetStatus`도 지운다. 출처는 백엔드마다 다르다. `jar`: mdt-instance가 시작 마커보다 먼저 찍는 `[***OPCONTROL***] MDTInstance operation control: <주소>` 줄을, 마커를 찾은 뒤 `JarInstanceExecutor.findOperationControlEndpoint`가 stdout 로그에서 읽는다(두 마커는 겹치면 안 된다 — `SentinelFinder`는 `[***MARKER***]`만 찾는다). `external`: `POST /registry/{id}?operationControlEndpoint=…`(본문은 그대로 평문 저장소 주소라 예전 인스턴스와 호환). `docker`: 미지원.
 - `mdt/registry/` — 파일 기반 캐싱 레지스트리 구현. 현재 어디서도 쓰지 않는다. 실제 레지스트리 API는 `JpaShellRegistryController`, `JpaSubmodelRegistryController`다.
 - `mdt/repository/` — JPA 리포지토리 묶음 `Repositories`만 쓰인다. 나머지(파일 기반 리포지토리, 인메모리 Shell 서비스)는 쓰이지 않는다.
 
