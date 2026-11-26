@@ -78,8 +78,7 @@ cd docker
 
 ### 실행 전 준비
 
-compose는 `config`, `instances`, `logs`를 호스트 디렉터리에 바인드 마운트합니다(`~/mdt/docker-compose/mdt-manager-data/` 아래).
-호스트에 없는 디렉터리는 Docker가 root 소유로 만들어, 컨테이너의 `mdt` 사용자가 쓰지 못합니다. 이미지 안의 디렉터리 설정은 마운트에 가려져 효과가 없습니다.
+compose는 `config`, `instances`, `logs`를 호스트 디렉터리에 바인드 마운트합니다(`~/mdt/docker-compose/mdt-manager-data/` 아래). 호스트에 없는 디렉터리는 Docker가 root 소유로 만들어, 컨테이너의 `mdt` 사용자가 쓰지 못합니다. 이미지 안의 디렉터리 설정은 마운트에 가려져 효과가 없습니다.
 
 1. 마운트할 디렉터리를 컨테이너를 띄울 호스트 사용자로 미리 만듭니다.
    ```bash
@@ -91,8 +90,7 @@ compose는 `config`, `instances`, `logs`를 호스트 디렉터리에 바인드 
 
 ### 메모리
 
-jar 방식 인스턴스는 관리자 컨테이너 안에서 별도 JVM으로 실행되므로, 컨테이너 메모리는 관리자와 모든 인스턴스가 함께 씁니다.
-관리자 JVM의 힙은 환경 변수 `JAVA_OPTS`(기본값 `-XX:MaxRAMPercentage=75.0`)로 정하고, 인스턴스 JVM의 힙은 `executor.heap-size`로 정합니다.
+jar 방식 인스턴스는 관리자 컨테이너 안에서 별도 JVM으로 실행되므로, 컨테이너 메모리는 관리자와 모든 인스턴스가 함께 씁니다. 관리자 JVM의 힙은 환경 변수 `JAVA_OPTS`(기본값 `-XX:MaxRAMPercentage=75.0`)로 정하고, 인스턴스 JVM의 힙은 `executor.heap-size`로 정합니다.
 
 컨테이너에 메모리 제한이 없으면 `MaxRAMPercentage`는 호스트 메모리를 기준으로 계산됩니다. 제한을 두고, 관리자 몫은 인스턴스 몫을 뺀 범위에서 정합니다.
 
