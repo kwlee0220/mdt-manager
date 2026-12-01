@@ -429,17 +429,17 @@ public class JpaInstanceDescriptor {
 			return new MDTTwinCompositionDescriptor(getInstanceId(), compType, items, deps);
 		}
 		
-		Property prop = SubmodelUtils.findFieldById(twinComp, "CompositionID", Property.class);
-		String compId = (prop != null) ? prop.getValue() : null;
+		// CompositionID·CompositionType은 선택 항목이다. 없거나 비어 있으면 인스턴스 id와 asset type을 쓴다.
+		// 의존 관계의 SourceId/TargetId는 이 id와 비교되므로, 생략한 모델은 인스턴스 id를 써야 한다.
+		String compId = getOptionalPropertyValue(twinComp, "CompositionID");
 		if ( compId == null ) {
-			String compType = getAssetType().toString();
-			return new MDTTwinCompositionDescriptor(getInstanceId(), compType, items, deps);
+			compId = getInstanceId();
 		}
-		
-		String compType = SubmodelUtils.getFieldById(twinComp, "CompositionType", Property.class).getValue();
+		String compType = getOptionalPropertyValue(twinComp, "CompositionType");
 		if ( compType == null ) {
 			compType = getAssetType().toString();
 		}
+
 		SubmodelElementList list = SubmodelUtils.findFieldById(twinComp, "CompositionItems", SubmodelElementList.class);
 		items = Lists.newArrayList();
 		if ( list != null ) {
@@ -459,7 +459,11 @@ public class JpaInstanceDescriptor {
 		}
 		
 		return new MDTTwinCompositionDescriptor(compId, compType, items, deps);
-		
+	}
+	private static String getOptionalPropertyValue(SubmodelElement smc, String fieldName) {
+		Property prop = SubmodelUtils.findFieldById(smc, fieldName, Property.class);
+		String value = (prop != null) ? prop.getValue() : null;
+		return (value != null && !value.isBlank()) ? value : null;
 	}
 	private MDTCompositionItem toCompositionItem(SubmodelElementCollection smc) {
 		DefaultCompositionItem item = new DefaultCompositionItem();
