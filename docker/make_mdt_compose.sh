@@ -389,7 +389,6 @@ EOF
     if $HAS_SECRETS; then
         echo "   \`secrets/\`(권한 700/600)도 seed가 읽으므로 같은 경우 \`sudo chown -R 1000:1000 secrets\`."
     fi
-    cat <<EOF
     if $SAVE; then
         echo "3. 다른 서버라면 이미지를 불러온다: \`./load_images.sh\` (\`postgres:16\`은 Docker Hub에서 받는다)."
     else
