@@ -35,6 +35,10 @@ java -jar build/libs/mdt-manager-<version>-all.jar
 
 # Docker 이미지 (MDT_HOME, MDT_BUILD_VERSION 필요)
 cd docker && ./build_image.sh --tag <VERSION>
+
+# 레지스트리 없이 다른 서버로 이미지 옮기기 (docker/README.md 7장)
+cd docker && ./save_docker_images.sh -o mdt.tar.gz mdt-manager:<VERSION> postgres:16   # <이미지>:<버전> 여러 개 → tar.gz 하나
+./load_docker_images.sh mdt.tar.gz                                                        # 대상 서버에서
 ```
 
 - 버전: `build.gradle`의 `version`은 `MDT_BUILD_VERSION` 환경변수에서 읽는다.

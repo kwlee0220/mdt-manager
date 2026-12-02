@@ -1,6 +1,6 @@
 # mdt-manager Docker 이미지 만들기
 
-이 문서는 mdt-manager Docker 이미지를 빌드하고, compose로 실행하고, 레지스트리에 올리는 절차를 설명한다.
+이 문서는 mdt-manager Docker 이미지를 빌드하고, compose로 실행하고, 레지스트리에 올리거나 파일로 옮기는 절차를 설명한다.
 이미지에는 관리자 JAR(`mdt-manager-all.jar`)과 인스턴스 JAR(`mdt-instance-all.jar`)이 함께 들어가며,
 jar 방식 인스턴스는 관리자 컨테이너 안에서 별도 JVM으로 실행된다.
 
@@ -143,7 +143,37 @@ cd ~/development/mdt/mdt-manager/docker
 - **로그인:** 레지스트리에 미리 `docker login` 해 둔다.
 - **compose 이미지 경로:** 다른 호스트에서 이 이미지를 받아 쓰려면 compose의 `image:`를 올린 경로로 바꾼다. 예를 들어 `docker-compose-full.yml`은 `kwlee0220/mdt-manager`를 쓴다.
 
-## 7. 문제 해결
+## 7. 파일로 옮기기(선택)
+
+레지스트리를 쓸 수 없는 서버로 이미지를 옮길 때는 이미지를 tar.gz 파일로 저장해 복사한 뒤 그 서버에서 불러온다.
+
+### 7.1 저장: `save_docker_images.sh`
+
+```bash
+cd ~/development/mdt/mdt-manager/docker
+./save_docker_images.sh mdt-manager:1.7.2                    # → mdt-manager-1.7.2.tar.gz
+./save_docker_images.sh -o mdt-1.7.2.tar.gz \
+        mdt-manager:1.7.2 mdt-workflow:1.7.2 postgres:16     # 여러 이미지를 파일 하나로
+```
+
+- **인자:** 이미지마다 `<이미지>:<버전>` 형식으로 준다. 버전이 없거나 이 머신에 없는 이미지가 있으면 아무것도 저장하지 않고 끝난다(없는 이미지는 목록으로 보여 준다).
+- **출력 파일:** `-o <파일>`로 정한다. 생략하면 이미지가 하나일 때는 `<이미지 이름>-<버전>.tar.gz`, 여럿일 때는 `docker-images-<날짜시각>.tar.gz`를 현재 폴더에 만든다. 파일이 이미 있으면 `-f`를 줘야 덮어쓴다.
+- **중간 실패:** 임시 파일에 쓴 뒤 이름을 바꾸므로, 도중에 실패해도 불완전한 파일이 남지 않는다.
+
+### 7.2 불러오기: `load_docker_images.sh`
+
+저장한 파일과 이 스크립트를 대상 서버에 복사한 뒤 실행한다.
+
+```bash
+./load_docker_images.sh mdt-1.7.2.tar.gz
+./load_docker_images.sh mdt-manager-1.7.2.tar.gz postgres-16.tar.gz   # 여러 파일을 차례로
+```
+
+- **사전 확인:** 불러오기 전에 모든 파일이 있고 gzip 형식인지 확인한다. 하나라도 아니면 아무것도 불러오지 않는다.
+- **결과:** 파일마다 압축을 풀어 `docker load`에 넘기고, 끝나면 불러온 이미지 목록을 보여 준다.
+- **스크립트 없이:** `docker load -i <파일>.tar.gz`로도 불러올 수 있다(`docker load`가 gzip을 바로 읽는다).
+
+## 8. 문제 해결
 
 | 증상 | 원인과 조치 |
 | --- | --- |
@@ -156,3 +186,6 @@ cd ~/development/mdt/mdt-manager/docker
 | 컨테이너 로그에 권한 오류(`Permission denied`) | 마운트 디렉터리의 소유자가 이미지의 UID/GID와 다르다. 5.1장을 확인한다. |
 | `docker ps`에 `(unhealthy)` | 관리자가 `GET /health`에 응답하지 않는다. `docker logs mdt-manager`로 기동 오류를 확인한다. 포트를 바꿨다면 `MDT_MANAGER_PORT`도 바꿨는지 확인한다. |
 | 컨테이너가 갑자기 종료(`OOMKilled`) | 5.3장의 메모리 설정을 다시 계산한다. `docker inspect mdt-manager --format '{{.State.OOMKilled}}'`로 확인할 수 있다. |
+| `오류: '<이미지>:<버전>' 형식이 아닙니다` (`save_docker_images.sh`) | 이미지 인자에 `:<버전>`을 붙인다. |
+| `오류: 이 머신에 없는 이미지가 있습니다` (`save_docker_images.sh`) | `docker images`로 이름과 버전을 확인한다. 빌드하지 않았다면 4장으로 이미지를 먼저 만든다. |
+| `오류: gzip 파일이 아닙니다` 또는 `gzip: ... unexpected end of file` (`load_docker_images.sh`) | 복사 중 파일이 잘렸거나 다른 파일이다. 원본과 크기·`sha256sum`을 비교하고 다시 복사한다. 실패하기 전에 들어간 레이어는 `docker image prune`으로 정리된다. |
