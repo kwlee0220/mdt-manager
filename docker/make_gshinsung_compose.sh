@@ -17,11 +17,12 @@
 # 호스트 폴더(AIRFLOW_DAGS_DIR)를 .env 에 넣는다. mdt-workflow 는 그 폴더에 DAG 파일을 쓴다.
 #
 # 사용법:
-#   make_gshinsung_compose.sh -i <mdt-manager 이미지> -w <mdt-workflow 이미지> -o <출력 폴더> [옵션]
+#   make_gshinsung_compose.sh -o <출력 폴더> [옵션]
 #
 # 옵션:
-#   -i, --image <이미지>          mdt-manager 이미지 (예: mdt-manager:1.7.3). 이 머신에 있어야 한다
-#   -w, --workflow-image <이미지> mdt-workflow 이미지 (예: mdt-workflow:1.7.3). 이 머신에 있어야 한다
+#   -i, --image <이미지>          mdt-manager 이미지 (기본: mdt-manager:$MDT_BUILD_VERSION). 이 머신에 있어야 한다
+#   -w, --workflow-image <이미지> mdt-workflow 이미지 (기본: mdt-workflow:$MDT_BUILD_VERSION). 이 머신에 있어야 한다
+#                                 MDT_BUILD_VERSION 이 없으면 둘 다 지정해야 한다
 #   -o, --output <폴더>           만들 폴더. 없거나 비어 있어야 한다
 #   -n, --name <이름>             compose 프로젝트 이름 (기본: 출력 폴더 이름)
 #   -m, --models <폴더>           GShinSung 모델 폴더 (기본: $MDT_HOME/models/GShinSung, MDT_HOME 기본값 ~/mdt)
@@ -34,11 +35,11 @@
 #   -h, --help                    도움말
 #
 # 예:
-#   make_gshinsung_compose.sh -i mdt-manager:1.7.3 -w mdt-workflow:1.7.3 -o ~/mdt/share/gshinsung \
+#   make_gshinsung_compose.sh -o ~/mdt/share/gshinsung \
 #       --host 10.254.91.134 --dags-dir ~/mdt/airflow/dags
 set -euo pipefail
 
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "오류: $*" >&2; exit 1; }
 
 # 등록할 트윈: '<id> <포트>'. 모델은 <모델 폴더>/<id>/ 에 있다.
@@ -86,8 +87,13 @@ done
 # ---------------------------------------------------------------------------------
 # 입력 검사
 # ---------------------------------------------------------------------------------
-[ -n "$IMAGE" ]    || die "mdt-manager 이미지를 -i 로 지정하세요 (예: -i mdt-manager:1.7.3)."
-[ -n "$WF_IMAGE" ] || die "mdt-workflow 이미지를 -w 로 지정하세요 (예: -w mdt-workflow:1.7.3)."
+# 이미지를 생략하면 MDT_BUILD_VERSION 태그를 쓴다.
+if [ -n "${MDT_BUILD_VERSION:-}" ]; then
+    IMAGE="${IMAGE:-mdt-manager:$MDT_BUILD_VERSION}"
+    WF_IMAGE="${WF_IMAGE:-mdt-workflow:$MDT_BUILD_VERSION}"
+fi
+[ -n "$IMAGE" ]    || die "mdt-manager 이미지를 -i 로 지정하거나 MDT_BUILD_VERSION 을 설정하세요 (예: -i mdt-manager:1.7.3)."
+[ -n "$WF_IMAGE" ] || die "mdt-workflow 이미지를 -w 로 지정하거나 MDT_BUILD_VERSION 을 설정하세요 (예: -w mdt-workflow:1.7.3)."
 [ -n "$OUTPUT" ]   || die "출력 폴더를 -o 로 지정하세요."
 for cmd in docker python3 rsync; do
     command -v "$cmd" >/dev/null 2>&1 || die "'$cmd' 명령이 없습니다."
