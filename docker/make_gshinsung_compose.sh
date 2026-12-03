@@ -58,7 +58,7 @@ INSTANCES=(
 )
 # 등록할 워크플로우 모델: <모델 폴더> 기준 상대 경로
 WORKFLOWS=(
-    "InjectionProcess/wf_injection_process_simulation.json"
+    "InjectionProcess/wf_build_sim_properties.json"
 )
 
 MANAGER_PORT=12985
