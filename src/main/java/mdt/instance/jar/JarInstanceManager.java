@@ -48,9 +48,12 @@ public class JarInstanceManager extends AbstractJpaInstanceManager<JpaInstance> 
 	private static final String UV_PROJECTS_FILE_NAME = "uv_projects.txt";
 	private static final Duration DEFAULT_POLL_INTERVAL = Duration.ofMillis(500);
 	private static final Duration DEFAULT_START_TIMEOUT = Duration.ofMinutes(1);
+	/** 매니저 기동 시 자동 시작에서 동시에 시작하는 인스턴스 수의 상한. */
+	private static final int MAX_AUTO_START_CONCURRENCY = 5;
 	
 	private final JarInstanceExecutor m_executor;
 	private final File m_defaultInstanceJarFile;
+	private final int m_startConcurrency;
 	
 	public JarInstanceManager(MDTInstanceManagerConfiguration mgrConf,
 								Repositories repos,
@@ -60,6 +63,7 @@ public class JarInstanceManager extends AbstractJpaInstanceManager<JpaInstance> 
 		setLogger(s_logger);
 
 		m_defaultInstanceJarFile = jarExecConf.getDefaultMDTInstanceJarFile();
+		m_startConcurrency = jarExecConf.getStartConcurrency();
 		if ( getLogger().isInfoEnabled() ) {
 			getLogger().info("use default MDTInstance jar file: {}", m_defaultInstanceJarFile.getAbsolutePath());
 		}
@@ -85,8 +89,16 @@ public class JarInstanceManager extends AbstractJpaInstanceManager<JpaInstance> 
 		super.shutdown();
 	}
 	
+	/**
+	 * 등록된 모든 인스턴스를 시작하고, 모두 끝날(시작 완료·실패·제한 시간 초과) 때까지 기다린다.
+	 * <p>
+	 * 매니저 기동 시 {@code instance-manager.auto-start}가 켜져 있으면 호출된다. 동시에 시작하는
+	 * 인스턴스 수는 {@code min(5, executor.startConcurrency)}이다({@code startConcurrency}의 기본값은 5).
+	 */
 	public void startInstanceAll() {
-		try ( ExecutorService exector = Executors.newFixedThreadPool(3) ) {
+		int concurrency = Math.max(1, Math.min(MAX_AUTO_START_CONCURRENCY, m_startConcurrency));
+		getLogger().info("starting all MDTInstances: concurrency={}", concurrency);
+		try ( ExecutorService exector = Executors.newFixedThreadPool(concurrency) ) {
 			for ( JpaInstanceDescriptor desc: m_repos.instances().findAll() ) {
 				CompletableFuture.runAsync(() -> {
 					try {

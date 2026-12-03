@@ -64,7 +64,7 @@ cd docker && ./save_docker_images.sh -o mdt.tar.gz mdt-manager:<VERSION> postgre
 ## 코드 구조
 
 진입점은 [MDTInstanceApplication](src/main/java/mdt/MDTInstanceApplication.java) (`@SpringBootApplication`,
-`@ConfigurationPropertiesScan("mdt")`). 기동 후 `auto-start`가 켜져 있으면 등록된 인스턴스를 자동 시작한다(`jar` 백엔드만).
+`@ConfigurationPropertiesScan("mdt")`). 기동 후 `auto-start`가 켜져 있으면 등록된 인스턴스를 자동 시작한다(`jar` 백엔드만, 동시 시작 수 `min(5, executor.startConcurrency)`).
 
 - `mdt/controller/` — REST 컨트롤러. 진입 컨트롤러는 [MDTInstanceManagerController](src/main/java/mdt/controller/MDTInstanceManagerController.java) (`/instance-manager`). 레지스트리 컨트롤러(`JpaShellRegistryController`, `JpaSubmodelRegistryController`), 예외 처리(`MDTExceptionAdvice`) 포함.
   - [MDTListCandidatesController](src/main/java/mdt/controller/MDTListCandidatesController.java) (`/list`) — mdt-cli bash 자동 완성용 후보 목록(`text/plain`, 줄마다 하나). `/list/ids/{type}`, `/parameters`, `/operations`, `/arguments`, `/submodels`, `/timeseries`, `/elements`와, MDT 참조식 앞부분을 받아 참조식 전체를 후보로 돌려주는 `/list/expr?prefix=`가 있다.

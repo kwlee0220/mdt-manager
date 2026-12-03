@@ -40,7 +40,7 @@ gradle bootJar
 java -jar build/libs/mdt-manager-<version>-all.jar
 ```
 
-메인 클래스는 [MDTInstanceApplication](src/main/java/mdt/MDTInstanceApplication.java)이며, `instance-manager.auto-start`가 활성화된 경우 등록된 인스턴스를 바로 시작합니다. 매니저 기동 시 자동 시작은 `jar` 백엔드에만 적용됩니다.
+메인 클래스는 [MDTInstanceApplication](src/main/java/mdt/MDTInstanceApplication.java)이며, `instance-manager.auto-start`가 활성화된 경우 등록된 인스턴스를 바로 시작합니다. 매니저 기동 시 자동 시작은 `jar` 백엔드에만 적용되며, 한 번에 `min(5, executor.start-concurrency)`개(기본 5개)씩 시작합니다.
 
 ### 주요 설정
 
